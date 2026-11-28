@@ -15,14 +15,20 @@
 body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,system-ui,sans-serif;
 padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(env(safe-area-inset-bottom,0px) + 16px)}
 h1{font-size:22px;margin:0 0 14px;display:flex;justify-content:space-between;align-items:center}
+h2{font-size:15px;margin:18px 0 8px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
 .dot{width:14px;height:14px;border-radius:50%;background:var(--ko)}
 .dot.on{background:var(--ok)}
 .card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
 .row{display:flex;gap:12px}.row .card{flex:1;text-align:center}
-.big{font-size:30px;font-weight:700}.sub{color:var(--sub);font-size:14px}
+.big{font-size:28px;font-weight:700}.sub{color:var(--sub);font-size:14px}
 .line{display:flex;justify-content:space-between;align-items:center;font-size:17px}
-.alarm{background:#fdd;color:#900;font-weight:600;display:none}
+.state{font-weight:600}
+.state.bad{color:var(--ko)}.state.good{color:var(--ok)}
+.alarm{background:#fdd;color:#900;display:none;animation:pulse 1s infinite}
 .alarm.on{display:block}
+.alarm b{display:block;font-size:17px;margin-bottom:10px}
+.alarm button{width:100%;padding:12px;border:0;border-radius:12px;background:#c0392b;color:#fff;font-size:16px;font-weight:600}
+@keyframes pulse{50%{background:#fbb}}
 input[type=range]{width:100%;accent-color:var(--acc);margin-top:12px}
 .sw{position:relative;width:52px;height:30px}
 .sw input{opacity:0;width:0;height:0}
@@ -30,15 +36,23 @@ input[type=range]{width:100%;accent-color:var(--acc);margin-top:12px}
 .sw span:before{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
 .sw input:checked+span{background:var(--acc)}
 .sw input:checked+span:before{transform:translateX(22px)}
+.sec input:checked+span{background:#c0392b}
 </style>
 </head>
 <body>
 <h1>🏠 Maison intelligente <span id="dot" class="dot"></span></h1>
-<div id="alarm" class="card alarm">⚠️ Alarme : mouvement détecté !</div>
+
+<div id="alarm" class="card alarm">
+  <b id="alarmTxt">⚠️ ALARME</b>
+  <button id="ack">Acquitter l'alarme</button>
+</div>
+
 <div class="row">
   <div class="card"><div class="big" id="temp">--</div><div class="sub">Température °C</div></div>
   <div class="card"><div class="big" id="hum">--</div><div class="sub">Humidité %</div></div>
 </div>
+
+<h2>Contrôle</h2>
 <div class="card line">💡 Lumière (LED)
   <label class="sw"><input type="checkbox" id="led"><span></span></label></div>
 <div class="card line">🔌 Relais (lampe / ventilateur)
@@ -46,11 +60,23 @@ input[type=range]{width:100%;accent-color:var(--acc);margin-top:12px}
 <div class="card">🚪 Porte (servo) : <b id="servoVal">0</b>°
   <input type="range" id="servo" min="0" max="90" step="5" value="0"></div>
 
+<h2>Sécurité</h2>
+<div class="card line">🛡️ Mode sécurité
+  <label class="sw sec"><input type="checkbox" id="secu"><span></span></label></div>
+<div class="card line"><span>Surveillance</span><span id="secuState" class="state">Inactive</span></div>
+<div class="card line"><span>🚪 Porte d'entrée</span><span id="porteState" class="state">--</span></div>
+<div class="card line"><span>📏 Distance (ultrason)</span><span id="dist" class="state">-- cm</span></div>
+
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 // Doit être identique au préfixe du code ESP32 (avec le / à la fin)
 const P = "omar2026x/";
 const $ = id => document.getElementById(id);
+const RAISONS = {
+  mouvement: "Mouvement détecté dans la maison",
+  porte: "Porte d'entrée ouverte",
+  proche: "Personne détectée près de la porte"
+};
 
 const client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt", {
   clientId: "web_" + Math.random().toString(16).slice(2, 10),
@@ -59,22 +85,42 @@ const client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt", {
 
 client.on("connect", () => {
   $("dot").classList.add("on");
-  client.subscribe([P + "temp", P + "hum", P + "alarme"]);
+  client.subscribe(["temp","hum","alarme","porte","distance","securite"].map(t => P + t));
 });
 client.on("close", () => $("dot").classList.remove("on"));
 
+function setSecu(on){
+  $("secu").checked = on;
+  const s = $("secuState");
+  s.textContent = on ? "Active" : "Inactive";
+  s.className = "state " + (on ? "good" : "");
+}
+
 client.on("message", (topic, msg) => {
   const v = msg.toString();
-  if (topic === P + "temp") $("temp").textContent = v;
-  if (topic === P + "hum") $("hum").textContent = v;
-  if (topic === P + "alarme") $("alarm").classList.toggle("on", v === "1");
+  const t = topic.slice(P.length);
+  if (t === "temp") $("temp").textContent = v;
+  else if (t === "hum") $("hum").textContent = v;
+  else if (t === "distance") $("dist").textContent = v === "--" ? "-- cm" : v + " cm";
+  else if (t === "securite") setSecu(v === "1");
+  else if (t === "porte") {
+    const o = v === "1";
+    $("porteState").textContent = o ? "Ouverte" : "Fermée";
+    $("porteState").className = "state " + (o ? "bad" : "good");
+  } else if (t === "alarme") {
+    const on = v !== "0" && v !== "";
+    $("alarm").classList.toggle("on", on);
+    if (on) $("alarmTxt").textContent = "⚠️ ALARME : " + (RAISONS[v] || v);
+  }
 });
 
-const send = (t, v) => client.connected && client.publish(P + t, String(v));
+const send = (t, v, retain) => client.connected && client.publish(P + t, String(v), { retain: !!retain });
 $("led").onchange = e => send("led", e.target.checked ? 1 : 0);
 $("relais").onchange = e => send("relais", e.target.checked ? 1 : 0);
 $("servo").oninput = e => $("servoVal").textContent = e.target.value;
 $("servo").onchange = e => send("servo", e.target.value);
+$("secu").onchange = e => { setSecu(e.target.checked); send("securite", e.target.checked ? 1 : 0, true); };
+$("ack").onclick = () => send("ack", 1);
 </script>
 </body>
 </html>
