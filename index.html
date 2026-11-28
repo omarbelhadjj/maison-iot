@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Maison">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Maison intelligente</title>
+<style>
+:root{--bg:#f2f4f7;--card:#fff;--txt:#111;--sub:#667;--ok:#22a45d;--ko:#d33;--acc:#22a45d}
+@media(prefers-color-scheme:dark){:root{--bg:#101214;--card:#1c1f23;--txt:#f2f2f2;--sub:#9aa}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,system-ui,sans-serif;
+padding:calc(env(safe-area-inset-top,0px) + 16px) 16px calc(env(safe-area-inset-bottom,0px) + 16px)}
+h1{font-size:22px;margin:0 0 14px;display:flex;justify-content:space-between;align-items:center}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--ko)}
+.dot.on{background:var(--ok)}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+.row{display:flex;gap:12px}.row .card{flex:1;text-align:center}
+.big{font-size:30px;font-weight:700}.sub{color:var(--sub);font-size:14px}
+.line{display:flex;justify-content:space-between;align-items:center;font-size:17px}
+.alarm{background:#fdd;color:#900;font-weight:600;display:none}
+.alarm.on{display:block}
+input[type=range]{width:100%;accent-color:var(--acc);margin-top:12px}
+.sw{position:relative;width:52px;height:30px}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:#999;border-radius:30px;transition:.2s}
+.sw span:before{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+span{background:var(--acc)}
+.sw input:checked+span:before{transform:translateX(22px)}
+</style>
+</head>
+<body>
+<h1>🏠 Maison intelligente <span id="dot" class="dot"></span></h1>
+<div id="alarm" class="card alarm">⚠️ Alarme : mouvement détecté !</div>
+<div class="row">
+  <div class="card"><div class="big" id="temp">--</div><div class="sub">Température °C</div></div>
+  <div class="card"><div class="big" id="hum">--</div><div class="sub">Humidité %</div></div>
+</div>
+<div class="card line">💡 Lumière (LED)
+  <label class="sw"><input type="checkbox" id="led"><span></span></label></div>
+<div class="card line">🔌 Relais (lampe / ventilateur)
+  <label class="sw"><input type="checkbox" id="relais"><span></span></label></div>
+<div class="card">🚪 Porte (servo) : <b id="servoVal">0</b>°
+  <input type="range" id="servo" min="0" max="90" step="5" value="0"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+// Doit être identique au préfixe du code ESP32 (avec le / à la fin)
+const P = "omar2026x/";
+const $ = id => document.getElementById(id);
+
+const client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt", {
+  clientId: "web_" + Math.random().toString(16).slice(2, 10),
+  reconnectPeriod: 2000
+});
+
+client.on("connect", () => {
+  $("dot").classList.add("on");
+  client.subscribe([P + "temp", P + "hum", P + "alarme"]);
+});
+client.on("close", () => $("dot").classList.remove("on"));
+
+client.on("message", (topic, msg) => {
+  const v = msg.toString();
+  if (topic === P + "temp") $("temp").textContent = v;
+  if (topic === P + "hum") $("hum").textContent = v;
+  if (topic === P + "alarme") $("alarm").classList.toggle("on", v === "1");
+});
+
+const send = (t, v) => client.connected && client.publish(P + t, String(v));
+$("led").onchange = e => send("led", e.target.checked ? 1 : 0);
+$("relais").onchange = e => send("relais", e.target.checked ? 1 : 0);
+$("servo").oninput = e => $("servoVal").textContent = e.target.value;
+$("servo").onchange = e => send("servo", e.target.value);
+</script>
+</body>
+</html>
